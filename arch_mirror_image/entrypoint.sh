@@ -21,7 +21,14 @@ cleanup() {
 
 trap cleanup SIGINT SIGTERM
 
-echo "$CRON_SCHEDULE /usr/local/bin/sync.sh > /dev/console 2>&1" | crontab -
+CRON_ENV_FILE="/etc/cron_env"
+env | grep -E '^(PATH|MIRROR_URL|RSYNC_EXCLUDES|SHELL)=' > "$CRON_ENV_FILE"
+
+{
+    cat "$CRON_ENV_FILE"
+    echo "$CRON_SCHEDULE . $CRON_ENV_FILE; /usr/local/bin/sync.sh > /proc/1/fd/1 2>&1"
+} | crontab -
+
 log_config "Configured cron with schedule: $CRON_SCHEDULE"
 log_config "Configured mirror URL: ${MIRROR_URL:-rsync://mirror.yandex.ru/archlinux/}"
 
@@ -32,7 +39,8 @@ else
 fi
 
 log_config "Starting crond..."
-crond &
+# Флаг -l 2 заставляет crond писать подробные события запуска в логи
+crond -l 2 &
 CRON_PID=$!
 
 log_config "Starting nginx..."
@@ -53,6 +61,6 @@ done &
 NGINX_PID=$!
 
 log_config "Starting initial repository sync..."
-/usr/local/bin/sync.sh </dev/null >/dev/stdout 2>&1 &
+/usr/local/bin/sync.sh </dev/null >/proc/1/fd/1 2>&1 &
 
 wait "$NGINX_PID"

@@ -1,0 +1,17 @@
+services:
+  arch-mirror:
+    build: ./arch_mirror_image
+    container_name: arch-repo-mirror
+    init: true
+    ports:
+      - "8001:80"
+    environment:
+      - TZ=Europe/Moscow
+      - CRON_SCHEDULE=0 * * * *
+      - MIRROR_URL=rsync://mirrors.kernel.org/archlinux/
+#      - MIRROR_URL=rsync://mirror.yandex.ru/archlinux/
+#      - RSYNC_PROXY=192.168.1.112:7893
+      - RSYNC_EXCLUDES=*-debug* iso/ *debug* pool/packages-debug/ *testing* *staging* *unstable* images/ iso/ other/ sources/
+    volumes:
+      - /mnt/pve/backups/arch_repo:/opt/mirror
+    restart: unless-stopped

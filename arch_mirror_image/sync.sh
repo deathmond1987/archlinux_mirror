@@ -1,14 +1,29 @@
 #!/bin/bash
 
 COLOR_GREEN=$'\033[0;32m'
+COLOR_RED=$'\033[0;31m'
 COLOR_RESET=$'\033[0m'
 
 TARGET_MIRROR="${MIRROR_URL:-rsync://mirror.yandex.ru/archlinux/}"
 DEST_DIR="/opt/mirror/"
+LOCK_FILE="/tmp/rsync-mirror.lock"
 
 log() {
     printf "%s[SYNC] [%s] %s%s\n" "$COLOR_GREEN" "$(date '+%d-%m-%Y %H:%M:%S')" "$1" "$COLOR_RESET"
 }
+
+log_error() {
+    printf "%s[SYNC] [%s] %s%s\n" "$COLOR_RED" "$(date '+%d-%m-%Y %H:%M:%S')" "$1" "$COLOR_RESET"
+}
+
+exec 200>"$LOCK_FILE"
+
+
+if ! flock -n 200; then
+    log_error "Another instance of rsync is already running (lock file $LOCK_FILE is held). Skipping execution."
+    exit 0
+fi
+
 
 EXCLUDE_ARGS=""
 if [ -n "$RSYNC_EXCLUDES" ]; then
@@ -41,5 +56,7 @@ EXIT_CODE=${PIPESTATUS[0]}
 if [ $EXIT_CODE -eq 0 ]; then
     log "Sync completed successfully."
 else
-    log "Sync failed with exit code: $EXIT_CODE"
+    log_error "Sync failed with exit code: $EXIT_CODE"
 fi
+
+exit $EXIT_CODE

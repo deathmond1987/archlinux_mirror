@@ -1,6 +1,6 @@
 services:
   arch-mirror:
-    build: ./arch_mirror_image
+    image: ghcr.io/deathmond1987/archlinux-mirror:latest
     container_name: arch-repo-mirror
     init: true
     ports:

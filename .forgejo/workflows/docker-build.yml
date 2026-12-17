@@ -1,0 +1,97 @@
+name: Build Docker image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'arch_mirror_image/**'
+      - 'docker-compose.yml'
+      - '.forgejo/workflows/docker-build.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'arch_mirror_image/**'
+      - 'docker-compose.yml'
+      - '.forgejo/workflows/docker-build.yml'
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: ${{ github.repository }}
+  SERVER: ${{ github.server_url }}
+  IMAGE_NAME: archlinux-mirror
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: node:26-bookworm
+    env:
+      TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+      SHA: ${{ github.sha }}
+      EVENT: ${{ github.event_name }}
+      REF: ${{ github.ref }}
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v4
+
+      - name: Setup Docker CLI
+        run: |
+          set -eu
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg iproute2
+          install -m 0755 -d /etc/apt/keyrings
+          curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc]" \
+            "https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends docker-ce-cli
+          docker --version
+
+      # Раннер один и однопоточный, кеша между джобами нет — сборка идёт
+      # обычным docker build на общем dind-демоне (его слой-кеш переживает
+      # прогоны), без buildx и type=gha.
+      - name: Build and push image
+        run: |
+          set -eu
+          registry="${SERVER#*://}"; registry="${registry%/}"
+          owner="${REPO%%/*}"; owner="${owner,,}"
+          image="$registry/$owner/$IMAGE_NAME"
+          token="${TOKEN:-$GITHUB_TOKEN}"
+          [ -n "$token" ] || { echo "no token (secret DEPLOY_TOKEN missing)"; exit 1; }
+          gw="$(ip route show default | awk '{print $3; exit}')"
+          [ -n "$gw" ] || { echo "no default gateway detected"; exit 1; }
+          export DOCKER_HOST="tcp://${gw}:2375"
+          docker info > /dev/null || { echo "cannot reach docker daemon at $DOCKER_HOST"; exit 1; }
+          mkdir -p ~/.docker
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$registry" \
+            "$(printf '%s:%s' "$owner" "$token" | base64 -w0)" > ~/.docker/config.json
+
+          # На PR-событиях ref не refs/heads/* — теги ветки не применяем.
+          branch=""
+          case "$REF" in refs/heads/*) branch="${REF#refs/heads/}" ;; esac
+          push=1
+          if [ "$EVENT" = "pull_request" ]; then push=0; fi
+
+          tags=(-t "$image:sha-${SHA:0:7}")
+          if [ -n "$branch" ]; then tags+=(-t "$image:$branch"); fi
+          if [ "$branch" = "main" ] && [ "$push" = 1 ]; then
+            tags+=(-t "$image:latest")
+          fi
+
+          labels=(
+            --label "org.opencontainers.image.source=$SERVER/$REPO"
+            --label "org.opencontainers.image.revision=$SHA"
+          )
+
+          docker build -f ./arch_mirror_image/Dockerfile "${tags[@]}" "${labels[@]}" ./arch_mirror_image
+
+          if [ "$push" = 1 ]; then
+            docker push "$image:sha-${SHA:0:7}"
+            if [ -n "$branch" ]; then docker push "$image:$branch"; fi
+            if [ "$branch" = "main" ]; then docker push "$image:latest"; fi
+          fi

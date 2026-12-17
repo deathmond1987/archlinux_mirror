@@ -15,6 +15,9 @@ on:
       - 'arch_mirror_image/**'
       - 'docker-compose.yml'
       - '.forgejo/workflows/docker-build.yml'
+  schedule:
+    - cron: '0 5 * * *'
+      timezone: Europe/Moscow
   workflow_dispatch:
 
 defaults:
